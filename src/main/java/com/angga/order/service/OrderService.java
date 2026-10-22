@@ -1,19 +1,23 @@
 package com.angga.order.service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import com.angga.order.dto.OrderEvent;
 import com.angga.order.entity.Order;
+import com.angga.order.messaging.OrderEventPublisher;
 import com.angga.order.repository.OrderRepository;
+import com.angga.order.security.ServiceTokenProvider;
 import com.angga.order.vo.Pelanggan;
 import com.angga.order.vo.Produk;
-import com.angga.order.vo.ResponseTemplate;
 
 @Service
 public class OrderService {
@@ -23,22 +27,26 @@ public class OrderService {
   @Autowired
   private DiscoveryClient discoveryClient;
 
+  @Autowired
+  private OrderEventPublisher orderEventPublisher;
+
+  @Autowired
+  private ServiceTokenProvider serviceTokenProvider;
+
   private RestTemplate restTemplate = new RestTemplate();
 
-  public Order getOrderById(Long id) {
-    return orderRepository.findById(id).orElse(null);
-  }
-
-  public List<Order> getAllOrder() {
-    return orderRepository.findAll();
-  }
-
   public Order saveOrder(Order order) {
-    return orderRepository.save(order);
+    Order saved = orderRepository.save(order);
+    orderEventPublisher.publishOrderCreated(buildOrderEvent(saved));
+    return saved;
   }
 
   public void deleteOrder(Long id) {
-    orderRepository.deleteById(id);
+    Order existing = orderRepository.findById(id).orElse(null);
+    if (existing != null) {
+      orderRepository.deleteById(id);
+      orderEventPublisher.publishOrderDeleted(buildOrderEvent(existing));
+    }
   }
 
   public Order updateOrder(Long id, Order order) {
@@ -49,29 +57,63 @@ public class OrderService {
       existingOrder.setTgl_trans(order.getTgl_trans());
       existingOrder.setJumlah(order.getJumlah());
       existingOrder.setTotal(order.getTotal());
-      return orderRepository.save(existingOrder);
+      Order updated = orderRepository.save(existingOrder);
+      orderEventPublisher.publishOrderUpdated(buildOrderEvent(updated));
+      return updated;
     }
     return null;
   }
 
-  public List<ResponseTemplate> getOrderWithProdukById(Long id) {
-    List<ResponseTemplate> responseList = new ArrayList<>();
-    Order order = getOrderById(id);
+  private OrderEvent buildOrderEvent(Order order) {
+    OrderEvent event = new OrderEvent();
+    event.setId(order.getId());
+    event.setProdukId(order.getProduk_id());
+    event.setPelangganId(order.getPelanggan_id());
+    event.setTglTrans(order.getTgl_trans());
+    event.setJumlah(order.getJumlah());
+    event.setTotal(order.getTotal());
 
-    ServiceInstance serviceInstanceProduk = discoveryClient.getInstances("PRODUK").get(0);
-    ServiceInstance serviceInstancePelanggan = discoveryClient.getInstances("PELANGGAN").get(0);
+    try {
+      Produk produk = fetchProduk(order.getProduk_id());
+      if (produk != null) {
+        event.setProdukNama(produk.getNama());
+        event.setProdukHarga(produk.getHarga());
+      }
+      Pelanggan pelanggan = fetchPelanggan(order.getPelanggan_id());
+      if (pelanggan != null) {
+        event.setPelangganNama(pelanggan.getNama());
+        event.setPelangganAlamat(pelanggan.getAlamat());
+        event.setEmail(pelanggan.getEmail());
+      }
+    } catch (Exception e) {
+      System.err.println("Gagal mengambil detail produk/pelanggan: " + e.getMessage());
+    }
 
-    Produk produk = restTemplate.getForObject(serviceInstanceProduk.getUri() + "/api/produk/" + order.getProduk_id(),
-        Produk.class);
-    Pelanggan pelanggan = restTemplate.getForObject(
-        serviceInstancePelanggan.getUri() + "/api/pelanggan/" + order.getPelanggan_id(), Pelanggan.class);
+    return event;
+  }
 
-    ResponseTemplate vo = new ResponseTemplate();
-    vo.setOrder(order);
-    vo.setProduk(produk);
-    vo.setPelanggan(pelanggan);
-    responseList.add(vo);
+  private Produk fetchProduk(Long produkId) {
+    ServiceInstance instance = discoveryClient.getInstances("PRODUK").get(0);
+    return restTemplate.exchange(
+        instance.getUri() + "/api/produk/" + produkId,
+        HttpMethod.GET,
+        new HttpEntity<>(serviceHeaders()),
+        Produk.class).getBody();
+  }
 
-    return responseList;
+  private Pelanggan fetchPelanggan(Long pelangganId) {
+    ServiceInstance instance = discoveryClient.getInstances("PELANGGAN").get(0);
+    return restTemplate.exchange(
+        instance.getUri() + "/api/pelanggan/" + pelangganId,
+        HttpMethod.GET,
+        new HttpEntity<>(serviceHeaders()),
+        Pelanggan.class).getBody();
+  }
+
+  /** Header token internal, karena service produk & pelanggan hanya boleh diakses admin. */
+  private HttpHeaders serviceHeaders() {
+    HttpHeaders headers = new HttpHeaders();
+    headers.setBearerAuth(serviceTokenProvider.token());
+    return headers;
   }
 }
