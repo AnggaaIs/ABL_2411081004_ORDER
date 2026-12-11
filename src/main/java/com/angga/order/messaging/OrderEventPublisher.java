@@ -10,7 +10,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
+import lombok.extern.slf4j.Slf4j;
+
 @Service
+@Slf4j
 public class OrderEventPublisher {
 
   public static final String ORDER_CREATED = "ORDER_CREATED";
@@ -44,9 +47,9 @@ public class OrderEventPublisher {
       rabbitTemplate.convertAndSend(RabbitMQConfig.ORDER_EMAIL_QUEUE, payload);
       // read
       rabbitTemplate.convertAndSend(RabbitMQConfig.ORDER_READ_QUEUE, payload);
-      System.out.println("Publish: " + eventType + " id=" + event.getId());
+      log.info("Publish {} id={}", eventType, event.getId());
     } catch (Exception e) {
-      System.err.println("Gagal publish order event: " + e.getMessage());
+      log.error("Gagal publish order event: {}", e.getMessage());
     }
   }
 }

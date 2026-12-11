@@ -57,6 +57,6 @@ public class AuthConfig implements WebMvcConfigurer {
 
         return true;
       }
-    }).addPathPatterns("/api/**");
+    }).addPathPatterns("/api/**").excludePathPatterns("/api/order/tambah");
   }
 }
